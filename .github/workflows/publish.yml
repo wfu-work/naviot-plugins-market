@@ -1,0 +1,68 @@
+name: Publish signed market
+on:
+  push:
+    branches: ['staging/v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Load verification code and trust root from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Fetch staged packages
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: incoming
+          persist-credentials: false
+      - name: Read previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // ""')
+          if [[ -n "$prev" ]]; then
+            gh release download "$prev" -p index.json -O "$RUNNER_TEMP/previous.json"
+          fi
+      - name: Verify package list, signatures and release order
+        run: |
+          python3 .github/scripts/verify.py incoming/packages "${GITHUB_REF_NAME#staging/}" "$RUNNER_TEMP/previous.json"
+      - name: Publish only a complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=${GITHUB_REF_NAME#staging/}
+          dir=incoming/packages
+          count=$(jq '.plugins | length' "$dir/index.json")
+          if ! gh release view "$tag" --json isDraft --jq .isDraft > "$RUNNER_TEMP/draft"; then
+            gh release create "$tag" --draft --target "$(git rev-parse HEAD)" \
+              --title "NavIoT 插件市场 $tag" \
+              --notes "收录 $count 个插件条目，支持 macOS ARM64 和 Linux AMD64 / ARM64。请在 NavIoT 插件中心刷新市场并按需安装。"
+          else
+            test "$(cat "$RUNNER_TEMP/draft")" = true
+          fi
+          gh release upload "$tag" "$dir"/* --clobber
+          id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --jq '.[] | [.name, .digest] | @tsv' | sort > "$RUNNER_TEMP/remote"
+          (cd "$dir" && sha256sum * | awk '{print $2 "\tsha256:" $1}' | sort) > "$RUNNER_TEMP/local"
+          diff -u "$RUNNER_TEMP/local" "$RUNNER_TEMP/remote"
+          gh release edit "$tag" --draft=false --latest
+      - name: Remove completed staging branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref="repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
+          test "$(gh api "$ref" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api -X DELETE "$ref"

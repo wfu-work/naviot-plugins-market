@@ -1,0 +1,8 @@
+.DS_Store
+.local/
+build/
+*.key
+*.pem
+*.nvpkg
+packages/
+__pycache__/
