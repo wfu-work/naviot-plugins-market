@@ -5,7 +5,7 @@
 **在 NavIoT 插件中心发现、安装和更新插件**
 
 [![最新版本](https://img.shields.io/github/v/release/wfu-work/naviot-plugins-market?label=Release)](https://github.com/wfu-work/naviot-plugins-market/releases/latest)
-[![发布检查](https://github.com/wfu-work/naviot-plugins-market/actions/workflows/publish.yml/badge.svg?event=push)](https://github.com/wfu-work/naviot-plugins-market/actions/workflows/publish.yml)
+[![发布检查](https://github.com/wfu-work/naviot-plugins-market/actions/workflows/publish.yml/badge.svg)](https://github.com/wfu-work/naviot-plugins-market/actions/workflows/publish.yml)
 [![签名](https://img.shields.io/badge/Ed25519-签名验证-2366c3)](market.pub)
 
 [最新索引](https://github.com/wfu-work/naviot-plugins-market/releases/latest/download/index.json) · [索引签名](https://github.com/wfu-work/naviot-plugins-market/releases/latest/download/index.json.sig) · [历史版本](https://github.com/wfu-work/naviot-plugins-market/releases)
@@ -41,6 +41,8 @@ export NAVIOT_PLUGIN_INDEX=https://github.com/wfu-work/naviot-plugins-market/rel
 ## 发布和验证
 
 私有构建流程编译各平台插件，生成 Ed25519 签名，检查安装包内容并执行原生启动测试。公开工作流独立核验签名、平台、文件名、大小和 SHA-256，全部通过后才将草稿发布为最新版本。发布序号用来防止目录回退。
+
+维护者也可以将已签名的完整文件集上传到发行草稿，然后在 [Publish signed market](https://github.com/wfu-work/naviot-plugins-market/actions/workflows/publish.yml) 中选择 **Run workflow**，从 `main` 输入该草稿的版本标签。工作流会重新下载并校验全部附件，通过后再公开。请勿上传私钥、环境配置或源码。
 
 > [!IMPORTANT]
 > 宿主内置受信任的公钥。这里的 [market.pub](market.pub) 供核对使用。验签失败时，请检查镜像完整性和宿主版本，切勿用下载到的公钥自动替换信任配置。原生插件以服务端账号的权限运行，安装前请核实来源和权限。

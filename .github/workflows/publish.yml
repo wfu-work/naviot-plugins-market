@@ -2,6 +2,12 @@ name: Publish signed market
 on:
   push:
     branches: ['staging/v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Verify and publish the existing signed draft (vX.Y.Z)'
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -12,6 +18,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -20,12 +27,27 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Resolve release tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag=${INPUT_TAG:-${GITHUB_REF_NAME#staging/}}
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
       - name: Fetch staged packages
+        if: github.event_name == 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: incoming
           persist-credentials: false
+      - name: Download existing draft for manual publication
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          gh release download "$RELEASE_TAG" -D incoming/packages
       - name: Read previous release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,13 +59,13 @@ jobs:
           fi
       - name: Verify package list, signatures and release order
         run: |
-          python3 .github/scripts/verify.py incoming/packages "${GITHUB_REF_NAME#staging/}" "$RUNNER_TEMP/previous.json"
+          python3 .github/scripts/verify.py incoming/packages "$RELEASE_TAG" "$RUNNER_TEMP/previous.json"
       - name: Publish only a complete release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=${GITHUB_REF_NAME#staging/}
+          tag=$RELEASE_TAG
           dir=incoming/packages
           count=$(jq '.plugins | length' "$dir/index.json")
           if ! gh release view "$tag" --json isDraft --jq .isDraft > "$RUNNER_TEMP/draft"; then
@@ -53,13 +75,16 @@ jobs:
           else
             test "$(cat "$RUNNER_TEMP/draft")" = true
           fi
-          gh release upload "$tag" "$dir"/* --clobber
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            gh release upload "$tag" "$dir"/* --clobber
+          fi
           id=$(gh release view "$tag" --json databaseId --jq .databaseId)
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --jq '.[] | [.name, .digest] | @tsv' | sort > "$RUNNER_TEMP/remote"
           (cd "$dir" && sha256sum * | awk '{print $2 "\tsha256:" $1}' | sort) > "$RUNNER_TEMP/local"
           diff -u "$RUNNER_TEMP/local" "$RUNNER_TEMP/remote"
           gh release edit "$tag" --draft=false --latest
       - name: Remove completed staging branch
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
